@@ -21,19 +21,20 @@ static-freetype:
 	cmake --build build/static/freetype
 
 pdeide: static
-	gcc pdeide.c platform.c editor.c tinyfiledialogs.c -o pdeide -O2 \
-		$(shell ./pdedeps --includes) -DX11 $(shell ./pdedeps --libs)
+	PROCESSING_BACKEND=raylib gcc pdeide.c platform.c editor.c tinyfiledialogs.c -o pdeide -O2 \
+		$(shell PROCESSING_BACKEND=raylib ./pdedeps --includes) -DX11 $(shell PROCESSING_BACKEND=raylib ./pdedeps --libs)
 
 test:
 	gcc pde2c.c -o pde2c
 	./pde2c sketch.pde > sketch.c
 	gcc sketch.c -c -o /dev/null $(shell ./pdedeps --includes)
+	gcc sketch.c -c -o /dev/null $(shell PROCESSING_BACKEND=raylib ./pdedeps --includes)
 	gcc tests/test_editor.c editor.c -o tests/test_editor -I. -Wall -Wextra \
 		-lm && ./tests/test_editor
 	gcc tests/test_math.c -o tests/test_math -I. $(shell ./pdedeps --includes) \
 		$(shell ./pdedeps --libs) && ./tests/test_math
 	gcc tests/test_libraries_data.c -I. -Wall -Wextra -o tests/test_libraries_data && ./tests/test_libraries_data
-	gcc tests/test_libraries_media.c -I. -I/usr/include/freetype2 -Wall -Wextra -lraylib -lm -lpthread -ldl -o tests/test_libraries_media && ./tests/test_libraries_media
+	gcc tests/test_libraries_media.c -I. $(shell ./pdedeps --includes) -Wall -Wextra $(shell ./pdedeps --libs) -o tests/test_libraries_media && ./tests/test_libraries_media
 
 clean:
 	rm -f pdeide sketch tests/test_editor tests/test_math tests/test_libraries_data tests/test_libraries_media *.o *.gch

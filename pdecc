@@ -23,6 +23,7 @@ OPT="2"           # default optimization level (no leading 'O')
 OUT=""            # explicit -o output path (default: next to source)
 RUN=1             # run after building unless -n
 KEEP=0            # keep tmp dir when --keep
+BACKEND="${PROCESSING_BACKEND:-sokol}"
 
 # ---- argument parsing -----------------------------------------------------
 TARGET=""
@@ -33,6 +34,8 @@ while [ $# -gt 0 ]; do
     -O|-O0|-O1|-O2|-O3|-Os) OPT="${1#-O}";;
     -n|--no-run) RUN=0;;
     --keep) KEEP=1;;
+    --raylib) BACKEND="raylib";;
+    --sokol)  BACKEND="sokol";;
     -h|--help)
         sed -n '2,16p' "$0"; exit 0;;
     -*) echo "pdecc: unknown option: $1" >&2; exit 1;;
@@ -41,6 +44,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+export PROCESSING_BACKEND="$BACKEND"
 
 # ---- resolve target: dir, .pde file, or current dir -----------------------
 if [ -z "$TARGET" ]; then

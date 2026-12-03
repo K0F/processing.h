@@ -7,7 +7,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <math.h>
+#ifdef PROCESSING_BACKEND_RAYLIB
 #include <raylib.h>
+#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846

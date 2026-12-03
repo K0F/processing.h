@@ -67,8 +67,11 @@ done
 # HTML Color literal rewrite: #FFCC00 -> HEX_COLOR_FFCC00
 sed -i -E 's/#([0-9a-fA-F]{6})/HEX_COLOR_\1/g' "$COMBINED_PDE"
 
-# Copy processing.h and libraries into build directory
+# Copy processing.h, backends, and libraries into build directory
 cp "$PROCESSING_H_PATH" "$BUILD_DIR/processing.h"
+if [ -d "$PROCESSING_H_DIR/backends" ]; then
+  cp -r "$PROCESSING_H_DIR/backends" "$BUILD_DIR/"
+fi
 if [ -d "$PROCESSING_H_DIR/libraries" ]; then
   cp -r "$PROCESSING_H_DIR/libraries" "$BUILD_DIR/"
 fi
@@ -104,8 +107,8 @@ sed -i -E 's/HEX_COLOR_([0-9a-fA-F]{6})/0x\1/g' "$OUTPUT_C"
 cp "$OUTPUT_C" "$SAVED_C"
 echo "Saved transpiled C code to: $SAVED_C"
 
-INCLUDES="-I$BUILD_DIR -I$PROCESSING_H_DIR -I/usr/include/freetype2 -I/usr/include/libpng16"
-LIBS="-lraylib -lfreetype -lGL -lm -lpthread -ldl -lrt -lX11"
+INCLUDES="-I$BUILD_DIR $("$PROCESSING_H_DIR/pdedeps" --includes)"
+LIBS="$("$PROCESSING_H_DIR/pdedeps" --libs)"
 
 echo "Compiling C binary..."
 gcc "$OUTPUT_C" -o "$BINARY" -O2 $INCLUDES $LIBS

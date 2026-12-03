@@ -5039,35 +5039,39 @@ int main(int argc, char *argv[]) {
     printf("}\n");
   }
 
-  printf("\n\nint main(void) {\n");
-  // Processing's settings() (window size etc.) runs before setup()
+  int has_settings = 0;
   for (int p = 1; p < num_tokens; p++) {
     if (tokens[p].type == TOKEN_IDENTIFIER && strcmp(tokens[p].text, "settings") == 0 &&
         tokens[p-1].type == TOKEN_KEYWORD && strcmp(tokens[p-1].text, "void") == 0 &&
         p + 1 < num_tokens && tokens[p+1].type == TOKEN_SYMBOL && strcmp(tokens[p+1].text, "(") == 0 &&
         p + 2 < num_tokens && tokens[p+2].type == TOKEN_SYMBOL && strcmp(tokens[p+2].text, ")") == 0 &&
         p + 3 < num_tokens && tokens[p+3].type == TOKEN_SYMBOL && strcmp(tokens[p+3].text, "{") == 0) {
-      printf("    settings();\n");
+      has_settings = 1;
       break;
     }
   }
-  if (nInitTexts > 0)
-    printf("    _pde_global_init();\n");
-  printf("    setup();\n");
-  // a sketch that never calls size() still needs a window (Processing always
-  // shows a canvas, even an empty setup)
-  printf("    if (_windowInit == 0) size3(640, 480, \"Processing Ray\");\n");
-  printf("    while (!WindowShouldClose() && !_exitRequested) {\n");
-  printf("        beginDraw();\n");
-  printf("        if (_loopRunning || _redrawPending) {\n");
-  printf("            _redrawPending = false;\n");
-  printf("            draw();\n");
-  printf("        }\n");
-  printf("        endDraw();\n");
-  printf("    }\n");
-  printf("    destroyProcessing();\n");
-  printf("    CloseWindow();\n");
-  printf("    return 0;\n");
+  int hint_w = 0, hint_h = 0;
+  for (int p = 0; p + 5 < num_tokens; p++) {
+    if (tokens[p].type == TOKEN_IDENTIFIER && strcmp(tokens[p].text, "size") == 0 &&
+        tokens[p+1].type == TOKEN_SYMBOL && strcmp(tokens[p+1].text, "(") == 0 &&
+        tokens[p+2].type == TOKEN_NUMBER &&
+        tokens[p+3].type == TOKEN_SYMBOL && strcmp(tokens[p+3].text, ",") == 0 &&
+        tokens[p+4].type == TOKEN_NUMBER &&
+        tokens[p+5].type == TOKEN_SYMBOL &&
+        (strcmp(tokens[p+5].text, ")") == 0 || strcmp(tokens[p+5].text, ",") == 0)) {
+      hint_w = atoi(tokens[p+2].text);
+      hint_h = atoi(tokens[p+4].text);
+      break;
+    }
+  }
+
+  printf("\n\nint main(void) {\n");
+  if (hint_w > 0 && hint_h > 0) {
+    printf("    _pde_hint_size(%d, %d);\n", hint_w, hint_h);
+  }
+  printf("    return _pde_run_sketch(%s, %s, setup, draw);\n",
+         has_settings ? "settings" : "NULL",
+         (nInitTexts > 0) ? "_pde_global_init" : "NULL");
   printf("}\n");
 
   free(tokens);

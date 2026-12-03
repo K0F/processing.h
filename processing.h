@@ -8,11 +8,18 @@
 #define _VERSION_ "0.1"
 
 #include <stdio.h>
+#ifdef PROCESSING_BACKEND_RAYLIB
 #define Camera RaylibCamera
 #include "raylib.h"
 #undef Camera
 #include "rlgl.h"
 #include "raymath.h"
+#else
+#ifndef PROCESSING_BACKEND_SOKOL
+#define PROCESSING_BACKEND_SOKOL 1
+#endif
+#include "backends/sokol_backend.h"
+#endif
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -221,7 +228,9 @@ static inline Thread _pde_thread_ctor_impl(void) {
 }
 #define Thread_ctor(...) _pde_thread_ctor_impl()
 
+#ifdef PROCESSING_BACKEND_RAYLIB
 #include <GL/gl.h>
+#endif
 
 typedef void *GL;
 typedef void *GLU;
@@ -923,6 +932,13 @@ static inline void load_default_font(void) {
 
 // size /////////////////////////////////////////////////////////
 static inline void size3(int w, int h, const char *title) {
+#ifdef PROCESSING_BACKEND_SOKOL
+  if (!_sb.gfx_ready) {
+    _pde_hint_size(w, h);
+    if (title) snprintf(_sb.title, sizeof(_sb.title), "%s", title);
+    return;
+  }
+#endif
   InitWindow(w, h, title);
   load_default_font();
   SetTargetFPS(60);
@@ -3968,6 +3984,119 @@ static inline void destroyProcessing(void) {
   if (_pixelsTexture.id > 0) UnloadTexture(_pixelsTexture);
   if (_canvas.id > 0) UnloadRenderTexture(_canvas);
 }
+
+// sketch runner (default: Sokol; B-variant: -DPROCESSING_BACKEND_RAYLIB) //
+#ifdef PROCESSING_BACKEND_RAYLIB
+static inline void _pde_hint_size(int w, int h) { (void)w; (void)h; }
+
+static inline int _pde_run_sketch(void (*settings_fn)(void),
+                                  void (*global_init_fn)(void),
+                                  void (*setup_fn)(void),
+                                  void (*draw_fn)(void)) {
+  if (settings_fn) settings_fn();
+  if (global_init_fn) global_init_fn();
+  if (setup_fn) setup_fn();
+  if (_windowInit == 0) size3(640, 480, "Processing Ray");
+  while (!WindowShouldClose() && !_exitRequested) {
+    beginDraw();
+    if (_loopRunning || _redrawPending) {
+      _redrawPending = false;
+      if (draw_fn) draw_fn();
+    }
+    endDraw();
+  }
+  destroyProcessing();
+  CloseWindow();
+  return 0;
+}
+#else
+static void _sb_init_cb(void) {
+  stm_setup();
+  sg_setup(&(sg_desc){
+    .environment = sglue_environment(),
+    .logger.func = slog_func
+  });
+  sgl_setup(&(sgl_desc_t){
+    .max_vertices = 65536,
+    .max_commands = 8192,
+    .logger.func = slog_func
+  });
+  _sb.default_alpha_pip = sgl_make_pipeline(&(sg_pipeline_desc){
+    .colors[0].blend = {
+      .enabled = true,
+      .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
+      .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+      .src_factor_alpha = SG_BLENDFACTOR_ONE,
+      .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+    }
+  });
+  _sb.gfx_ready = true;
+  _sb.last_draw_tick = stm_now();
+  if (_sb.setup_fn) _sb.setup_fn();
+  if (!_windowInit) size3(_sb.hint_w, _sb.hint_h, _sb.title);
+}
+
+static void _sb_frame_cb(void) {
+  if (_exitRequested) {
+    sapp_request_quit();
+    return;
+  }
+  double interval = (_sb.target_fps > 0) ? (1.0 / (double)_sb.target_fps) : (1.0 / 60.0);
+  double elapsed = stm_sec(stm_diff(stm_now(), _sb.last_draw_tick));
+  bool due = (elapsed >= interval * 0.92);
+
+  if (due || _redrawPending) {
+    _sb.last_draw_tick = stm_now();
+    beginDraw();
+    if (_loopRunning || _redrawPending) {
+      _redrawPending = false;
+      if (_sb.draw_fn) _sb.draw_fn();
+    }
+    endDraw();
+    _sb_clear_frame_inputs();
+  } else if (_canvas.id != 0) {
+    BeginDrawing();
+    DrawTextureRec(_canvas.texture,
+                   (Rectangle){ 0, 0, (float)_canvas.texture.width, -(float)_canvas.texture.height },
+                   (Vector2){ 0, 0 }, WHITE);
+    EndDrawing();
+  }
+}
+
+static void _sb_cleanup_cb(void) {
+  destroyProcessing();
+  if (_sb.default_font.texture.id != 0) {
+    UnloadTexture(_sb.default_font.texture);
+  }
+  sgl_destroy_pipeline(_sb.default_alpha_pip);
+  sgl_shutdown();
+  sg_shutdown();
+  _sb.gfx_ready = false;
+}
+
+static inline int _pde_run_sketch(void (*settings_fn)(void),
+                                  void (*global_init_fn)(void),
+                                  void (*setup_fn)(void),
+                                  void (*draw_fn)(void)) {
+  if (settings_fn) settings_fn();
+  if (global_init_fn) global_init_fn();
+  _sb.setup_fn = setup_fn;
+  _sb.draw_fn  = draw_fn;
+  sapp_run(&(sapp_desc){
+    .init_cb      = _sb_init_cb,
+    .frame_cb     = _sb_frame_cb,
+    .event_cb     = _sb_event_cb,
+    .cleanup_cb   = _sb_cleanup_cb,
+    .width        = _sb.hint_w,
+    .height       = _sb.hint_h,
+    .sample_count = 1,
+    .window_title = _sb.title,
+    .icon.sokol_default = true,
+    .logger.func  = slog_func
+  });
+  return 0;
+}
+#endif
 
 #endif
 

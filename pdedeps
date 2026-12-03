@@ -19,24 +19,80 @@ base=$(dirname "$(readlink -f "$0")")
 ray_static="$base/build/static/raylib/raylib/libraylib.a"
 ft_static="$base/build/static/freetype/libfreetype.a"
 
+# Backend selection: default is Sokol (main); Raylib is B-variant via --raylib or PROCESSING_BACKEND=raylib
+backend="${PROCESSING_BACKEND:-sokol}"
+mode="--includes"
+for arg in "$@"; do
+  case "$arg" in
+    --raylib) backend="raylib" ;;
+    --sokol)  backend="sokol" ;;
+    --includes|--libs) mode="$arg" ;;
+  esac
+done
+
 # Detect Termux: bionic libc kernel reports "Android", and $PREFIX points
-# inside the Termux data dir on device. Either button switches to the mobile
-# (on-device) raylib/freetype/GL linkage.
+# inside the Termux data dir on device.
 is_termux=0
 [ "$(uname -o 2>/dev/null)" = "Android" ] && is_termux=1
 case "${PREFIX:-}" in
   /data/data/* ) is_termux=1 ;;
 esac
 
+if [ "$backend" = "sokol" ]; then
+  SOKOL_DIR="${SOKOL_DIR:-}"
+  if [ -z "$SOKOL_DIR" ]; then
+    if [ -d "$base/third_party/sokol" ]; then
+      SOKOL_DIR="$base/third_party/sokol"
+    elif [ -d "$base/../sokol" ]; then
+      SOKOL_DIR=$(readlink -f "$base/../sokol")
+    fi
+  fi
+  if [ -n "$SOKOL_DIR" ] && [ -f "$SOKOL_DIR/sokol_gfx.h" ]; then
+    SOKOL_INC="-I$SOKOL_DIR -I$SOKOL_DIR/util"
+  else
+    SOKOL_INC=""
+  fi
+
+  if [ "$is_termux" = "1" ]; then
+    FT_CF=$(pkg-config --cflags freetype2 2>/dev/null)
+    FT_LB=$(pkg-config --libs freetype2 2>/dev/null)
+    if [ "$mode" = "--libs" ]; then
+      LIBS="$FT_LB -lGL -lm -lpthread -ldl -lX11 -lXi -lXcursor"
+      case "$(uname -m)" in
+        armv7l|armv8l) LIBS="$LIBS -latomic" ;;
+      esac
+      echo "$LIBS"
+    else
+      echo "-I$base $SOKOL_INC $FT_CF"
+    fi
+  elif [ -f "$ft_static" ]; then
+    if [ "$mode" = "--libs" ]; then
+      echo "$ft_static -lGL -lX11 -lXi -lXcursor -lm -lpthread -ldl"
+    else
+      echo "-I$base $SOKOL_INC -I$base/third_party/freetype/include -I$base/build/static/freetype/include"
+    fi
+  else
+    FT_CF=$(pkg-config --cflags freetype2 2>/dev/null)
+    FT_LB=$(pkg-config --libs freetype2 2>/dev/null)
+    if [ "$mode" = "--libs" ]; then
+      echo "$FT_LB -lGL -lX11 -lXi -lXcursor -lm -lpthread -ldl"
+    else
+      echo "-I$base $SOKOL_INC $FT_CF"
+    fi
+  fi
+  exit 0
+fi
+
+# ---- Raylib B-variant (-DPROCESSING_BACKEND_RAYLIB) ------------------------
 if [ "$is_termux" = "1" ]; then
   # On-device: system raylib + freetype installed via `pkg`, plus the GL/X11
   # libraries that termux-x11 provides. No -lrt on bionic.
-  INC="-I$base"
+  INC="-DPROCESSING_BACKEND_RAYLIB -I$base"
   RL_CF=$(pkg-config --cflags raylib 2>/dev/null)
   FT_CF=$(pkg-config --cflags freetype2 2>/dev/null)
   [ -n "$RL_CF" ] && INC="$INC $RL_CF"
   [ -n "$FT_CF" ] && INC="$INC $FT_CF"
-  if [ "${1:-}" = "--libs" ]; then
+  if [ "$mode" = "--libs" ]; then
     LIBS=""
     RL_LB=$(pkg-config --libs raylib 2>/dev/null)
     FT_LB=$(pkg-config --libs freetype2 2>/dev/null)
@@ -51,8 +107,8 @@ if [ "$is_termux" = "1" ]; then
     echo "$INC"
   fi
 elif [ -f "$ray_static" ] && [ -f "$ft_static" ]; then
-  INC="-I$base -I$base/third_party/raylib/src -I$base/third_party/freetype/include -I$base/build/static/freetype/include"
-  if [ "${1:-}" = "--libs" ]; then
+  INC="-DPROCESSING_BACKEND_RAYLIB -I$base -I$base/third_party/raylib/src -I$base/third_party/freetype/include -I$base/build/static/freetype/include"
+  if [ "$mode" = "--libs" ]; then
     echo "$ray_static $ft_static -lGL -lm -lpthread -ldl -lrt -lX11"
   else
     echo "$INC"
@@ -60,9 +116,9 @@ elif [ -f "$ray_static" ] && [ -f "$ft_static" ]; then
 else
   FT_CF=$(pkg-config --cflags freetype2 2>/dev/null)
   FT_LB=$(pkg-config --libs freetype2 2>/dev/null)
-  if [ "${1:-}" = "--libs" ]; then
+  if [ "$mode" = "--libs" ]; then
     echo "-lraylib $FT_LB -lGL -lm -lpthread -ldl -lrt -lX11"
   else
-    echo "-I$base $FT_CF"
+    echo "-DPROCESSING_BACKEND_RAYLIB -I$base $FT_CF"
   fi
 fi

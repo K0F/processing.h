@@ -28,6 +28,7 @@ pde_pch_stale() {
   _newer=$(
     { find "$_root" -maxdepth 1 -name 'processing.h' -newer "$_gch"
       find "$_root/libraries" -maxdepth 1 -name '*.h' -newer "$_gch"
+      find "$_root/backends" -maxdepth 1 -name '*.h' -newer "$_gch"
     } 2>/dev/null | head -n 1
   )
   [ -n "$_newer" ]
