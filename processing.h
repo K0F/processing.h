@@ -3970,3 +3970,95 @@ static inline void destroyProcessing(void) {
 }
 
 #endif
+
+/* ============================================================================
+ * JSONObject minimal shim (processing.h had NO JSON support)
+ * pure-Processing .pde uses JSONObject j=loadJSONObject(f); j.getFloat(k,def);
+ * pp2c (pde2c + sed) rewrites member calls -> JSONObject_getFloat(j,k,def)
+ * JSONObject is a POINTER typedef so `g != null` works in C.
+ * ========================================================================== */
+typedef struct { char *text; } JSONObjectRec;
+typedef JSONObjectRec *JSONObject;
+
+static inline JSONObject loadJSONObject(const char *filename) {
+  FILE *f = fopen(filename, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+  if (n < 0) { fclose(f); return NULL; }
+  char *buf = (char *)malloc((size_t)n + 1);
+  if (!buf) { fclose(f); return NULL; }
+  size_t r = fread(buf, 1, (size_t)n, f); buf[r] = '\0';
+  fclose(f);
+  JSONObject j = (JSONObject)malloc(sizeof(JSONObjectRec));
+  if (!j) { free(buf); return NULL; }
+  j->text = buf; return j;
+}
+
+/* find position after ':' for key (key without quotes) */
+static inline const char *_json_find_key(const char *text, const char *key) {
+  if (!text || !key) return NULL;
+  size_t kl = strlen(key);
+  for (const char *p = text; (p = strstr(p, key)) != NULL; p++) {
+    if (p > text && p[-1] == '"') {
+      const char *q = p + kl;
+      if (*q == '"') {
+        const char *r = q + 1;
+        while (*r==' '||*r=='\t'||*r=='\n'||*r=='\r') r++;
+        if (*r == ':') return r + 1;
+      }
+    }
+  }
+  return NULL;
+}
+
+static inline float JSONObject_getFloat(JSONObject j, const char *key, float def) {
+  const char *p = _json_find_key(j ? j->text : NULL, key);
+  if (!p) return def;
+  while (*p==' '||*p=='\t'||*p=='\n'||*p=='\r') p++;
+  char *end = NULL; float v = strtof(p, &end);
+  if (end == p) return def;
+  return v;
+}
+
+static inline const char *JSONObject_getString(JSONObject j, const char *key, const char *def) {
+  const char *p = _json_find_key(j ? j->text : NULL, key);
+  if (!p) return def;
+  while (*p==' '||*p=='\t'||*p=='\n'||*p=='\r') p++;
+  if (*p != '"') return def;
+  p++;
+  static char buf[256]; size_t i = 0;
+  while (*p && *p != '"' && i < sizeof(buf)-1) { buf[i++] = *p++; }
+  buf[i] = '\0'; return buf;
+}
+
+static inline JSONObject JSONObject_getJSONObject(JSONObject j, const char *key) {
+  const char *p = _json_find_key(j ? j->text : NULL, key);
+  if (!p) return NULL;
+  while (*p==' '||*p=='\t'||*p=='\n'||*p=='\r') p++;
+  if (*p != '{') return NULL;
+  const char *start = p;
+  int depth = 0;
+  int in_str = 0;
+  while (*p) {
+    if (*p == '"' && (p == start || p[-1] != '\\')) in_str = !in_str;
+    else if (!in_str) {
+      if (*p == '{') depth++;
+      else if (*p == '}') {
+        depth--;
+        if (depth == 0) {
+          size_t len = (size_t)(p - start + 1);
+          char *buf = (char *)malloc(len + 1);
+          if (!buf) return NULL;
+          memcpy(buf, start, len);
+          buf[len] = '\0';
+          JSONObject sub = (JSONObject)malloc(sizeof(JSONObjectRec));
+          if (!sub) { free(buf); return NULL; }
+          sub->text = buf;
+          return sub;
+        }
+      }
+    }
+    p++;
+  }
+  return NULL;
+}
