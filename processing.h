@@ -4147,6 +4147,16 @@ static inline int _pde_run_sketch(void (*settings_fn)(void),
 typedef struct { char *text; } JSONObjectRec;
 typedef JSONObjectRec *JSONObject;
 
+static inline JSONObject _json_alloc(char *buf) {
+  static JSONObjectRec pool[64];
+  static int idx = 0;
+  JSONObject slot = &pool[idx];
+  idx = (idx + 1) & 63;
+  free(slot->text);
+  slot->text = buf;
+  return slot;
+}
+
 static inline JSONObject loadJSONObject(const char *filename) {
   FILE *f = fopen(filename, "rb");
   if (!f) return NULL;
@@ -4156,9 +4166,7 @@ static inline JSONObject loadJSONObject(const char *filename) {
   if (!buf) { fclose(f); return NULL; }
   size_t r = fread(buf, 1, (size_t)n, f); buf[r] = '\0';
   fclose(f);
-  JSONObject j = (JSONObject)malloc(sizeof(JSONObjectRec));
-  if (!j) { free(buf); return NULL; }
-  j->text = buf; return j;
+  return _json_alloc(buf);
 }
 
 /* find position after ':' for key (key without quotes) */
@@ -4218,10 +4226,7 @@ static inline JSONObject JSONObject_getJSONObject(JSONObject j, const char *key)
           if (!buf) return NULL;
           memcpy(buf, start, len);
           buf[len] = '\0';
-          JSONObject sub = (JSONObject)malloc(sizeof(JSONObjectRec));
-          if (!sub) { free(buf); return NULL; }
-          sub->text = buf;
-          return sub;
+          return _json_alloc(buf);
         }
       }
     }

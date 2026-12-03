@@ -74,6 +74,12 @@
     color: var(--muted);
     font-size: 12px;
   }
+  p.telemetry {
+    margin: 4px 0 0;
+    color: var(--fg);
+    font-size: 11px;
+    display: none;
+  }
   footer.applet-foot {
     margin-top: 14px;
     padding-top: 10px;
@@ -126,6 +132,7 @@
     <div>
       <h1>{{TITLE}}</h1>
       <p class="desc">{{DESCRIPTION}}</p>
+      <p class="telemetry" id="telemetry"></p>
     </div>
   </header>
 
@@ -154,6 +161,70 @@
 (function () {
   var canvas = document.getElementById('canvas');
   var statusEl = document.getElementById('status');
+  var telemetryEl = document.getElementById('telemetry');
+  var liveJson = {{LIVE_JSON_CONFIG}};
+  var liveCache = {};
+
+  function updateTelemetryBadge() {
+    if (!telemetryEl || !liveJson || !liveJson.length) return;
+    var parts = [];
+    for (var i = 0; i < liveJson.length; i++) {
+      var raw = liveCache[liveJson[i].path];
+      if (!raw) continue;
+      try {
+        var obj = JSON.parse(raw);
+        if (typeof obj.drift_mhz === 'number') {
+          var sign = obj.drift_mhz >= 0 ? '+' : '';
+          parts.push('50 Hz: ' + sign + obj.drift_mhz.toFixed(1) + ' mHz');
+        }
+        if (typeof obj.wind_kmh === 'number') {
+          var wStr = 'wind: ' + obj.wind_kmh.toFixed(1) + ' km/h';
+          if (typeof obj.wind_dir_deg === 'number') wStr += ' ' + Math.round(obj.wind_dir_deg) + '°';
+          parts.push(wStr);
+        }
+      } catch (e) {}
+    }
+    if (parts.length) {
+      telemetryEl.style.display = 'block';
+      telemetryEl.textContent = parts.join(' · ');
+    }
+  }
+
+  function fetchLiveJson() {
+    if (!liveJson || !liveJson.length) return Promise.resolve();
+    return Promise.all(liveJson.map(function (item) {
+      return fetch(item.url, { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) return;
+        return r.text().then(function (txt) {
+          liveCache[item.path] = txt;
+          if (window.Module && window.Module.FS) {
+            writeVfsFile(window.Module.FS, item.path, txt);
+          }
+        });
+      }).catch(function () {});
+    })).then(updateTelemetryBadge);
+  }
+
+  function writeVfsFile(fs, path, text) {
+    try {
+      var idx = path.lastIndexOf('/');
+      if (idx > 0) fs.mkdirTree(path.slice(0, idx));
+      fs.writeFile(path, text);
+    } catch (e) {}
+  }
+
+  function syncVfs(fs) {
+    if (!fs || !liveJson || !liveJson.length) return;
+    for (var i = 0; i < liveJson.length; i++) {
+      var p = liveJson[i].path;
+      if (liveCache[p]) writeVfsFile(fs, p, liveCache[p]);
+    }
+    fetchLiveJson();
+  }
+
+  if (liveJson && liveJson.length) {
+    fetchLiveJson();
+  }
 
   canvas.addEventListener('click', function () {
     canvas.focus();
@@ -183,6 +254,12 @@
     },
     onRuntimeInitialized: function () {
       statusEl.className = 'ready';
+      if (window.Module && window.Module.FS) {
+        syncVfs(window.Module.FS);
+        if (liveJson && liveJson.length) {
+          setInterval(fetchLiveJson, 2000);
+        }
+      }
     }
   };
 })();
