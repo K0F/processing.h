@@ -1,18 +1,29 @@
-# Processing in Raylib
+# processing.h — Processing in C (Sokol + WebAssembly)
 
-Transpile `.pde` Processing sketches to plain C and run them on raylib,
-without Java. `pde2c` does the transpiling, `processing.h` is the
-single-header runtime API, `libraries/` supplies drop-in C replacements for
-the most common Processing libraries, and `pdeide` is a small editor wrapping
-the chain.
+Transpile `.pde` Processing sketches to plain C and run them natively on
+**Sokol** (default backend, OpenGL Core, zero Raylib dependency) or in the
+browser via **Emscripten / WebAssembly (WebGL2)** — without Java. **Raylib**
+is kept as the optional B-variant (`--raylib` / `-DPROCESSING_BACKEND_RAYLIB`).
+`pde2c` does the transpiling, `processing.h` + `backends/sokol_backend.h`
+provide the single-header runtime API, `pdeweb` + `web/template.html` export
+classic WebAssembly applet pages, `libraries/` supplies drop-in C replacements
+for common Processing libraries, and `pdeide` is a small editor wrapping the
+chain.
+
+Live WebAssembly demo: [pešek.com/processing/](https://xn--peek-h6a.com/processing/)
+(running the unmodified `flock_live2.pde` sketch — 512 boids driven by live
+50 Hz European grid drift, Lagrange planetary positions, and Prague wind).
 
 ![pdeide — Processing sketch editor](screenshot.png)
 
 > ALPHA quality: useful, honest, incomplete.
 
 **Currently supported features:**
--   **Core drawing**: shapes, transforms, text, images
+-   **Backends**: **Sokol** (`backends/sokol_backend.h` + vendored `backends/stb/`) as the default main backend (`SOKOL_GLCORE` on desktop, `SOKOL_GLES3` / WebGL2 in browsers); **Raylib** preserved as optional B-variant (`--raylib` / `PROCESSING_BACKEND=raylib`)
+-   **WebAssembly export**: one-shot `./pdeweb` (`./pdecc --web`) with classic Processing web-applet template (`web/template.html`), source links (`.pde` + `.c`), zero-FreeType built-in 8×8 bitmap font, and `--live-json` virtual FS mounts
+-   **Core drawing**: shapes, transforms, text, images, persistent offscreen canvas (`PGraphics` / FBO with alpha fade)
 -   **Key APIs**: G1-G11 reference-audit stubs, `min()/max()` (3-arg + arrays), `delay()/cursor()/noCursor()`
+-   **JSON shim**: `loadJSONObject()` with `.getFloat()`, `.getString()`, and `.getJSONObject()` backed by a 64-slot ring pool
 -   **Data conversion/manipulation**: `binary()/unbinary()`, `trim()`, `byte()` (clamped 0-255), `boolean()`
 -   **Style management**: `pushStyle()/popStyle()`
 -   **Object model**: user classes with constructors/methods, `ArrayList`, class-typed globals
@@ -26,10 +37,61 @@ the chain.
 ## Quick start
 
 ```sh
-./run                    # run the sketch in the current directory
-./pdecc ~/my/sketch.pde  # build an optimized binary next to the source
-./build/pdeide           # launch the editor
+./run                           # run the sketch in the current directory (Sokol)
+./pdecc ~/my/sketch.pde         # build + run an optimized native binary (Sokol default)
+./pdecc --raylib ~/my/sketch.pde  # build + run against Raylib (B-variant)
+./pdeweb ~/my/sketch.pde        # export WebAssembly + HTML demo via Emscripten
+./pdecc --web ~/my/sketch.pde   # alias for ./pdeweb
+./build/pdeide                  # launch the editor
 ```
+
+## Backends (Sokol default, Raylib B-variant)
+
+By default (`#ifndef PROCESSING_BACKEND_RAYLIB`), `processing.h` targets
+`backends/sokol_backend.h` (`sokol_app.h`, `sokol_gfx.h`, `sokol_gl.h`,
+`sokol_glue.h`, `sokol_time.h`, plus vendored `backends/stb/`). `pdedeps` and
+`pdeweb` automatically locate Sokol headers from `$SOKOL_DIR`,
+`third_party/sokol`, or `../sokol`, linking `-lGL -lX11 -lXi -lXcursor -lm -lpthread -ldl`
+with zero dependency on `libraylib`.
+
+To compile against Raylib instead:
+
+```sh
+./pdecc --raylib ~/my/sketch.pde
+# or: PROCESSING_BACKEND=raylib ./run
+# or directly: gcc sketch.c -DPROCESSING_BACKEND_RAYLIB ...
+```
+
+`make test` compiles `sketch.c` against both Sokol and Raylib on every run.
+
+## WebAssembly (Emscripten)
+
+`./pdeweb` transpiles any `.pde` sketch (including multi-tab directories and
+`JSONObject` / `#RRGGBB` sketches), compiles it with `emcc` against Sokol's
+`SOKOL_GLES3` WebGL2 backend (`-DPROCESSING_NO_FREETYPE`, using the built-in
+8×8 Sokol bitmap font so bundles stay around ~200–260 KB), and renders a
+minimal classic Processing applet page (`web/template.html`):
+
+```sh
+# Basic WebAssembly export -> demos/web/harmonic/web-export/
+./pdeweb demos/web/harmonic/harmonic.pde
+
+# Custom output directory, title/controls, and live JSON telemetry mounted into Emscripten VFS
+./pdeweb ~/src/2026/12-prosinec/flock_live2/flock_live2.pde \
+  -o /tmp/processing-web-flock2 \
+  --title "flock_live2 — Processing.h + Sokol" \
+  --desc "512 boids · 6 planetary patrons · live 50 Hz grid · Prague wind" \
+  --live-json live/grid50.json=/dev/shm/grid50.json
+```
+
+Each export writes `index.html`, `<name>.js`, `<name>.wasm`, a byte-identical
+copy of `<name>.pde`, and the transpiled `<name>.c`, with `Built with
+Processing.h and Sokol` links and an inline expandable `.pde` source view.
+When `--live-json <url>=<vfs_path>` is specified, `web/template.html` fetches
+those JSON feeds and syncs them into `Module.FS` every 2 seconds so unmodified
+desktop sketches using `loadJSONObject("<vfs_path>")` work live in the browser.
+
+Live example: [pešek.com/processing/](https://xn--peek-h6a.com/processing/)
 
 ## Build
 
@@ -56,7 +118,7 @@ rewritten into the right C constructor/method call.
 | `libraries/net.h` | `processing.net.*` | **real** — non-blocking TCP `Client`/`Server` sockets |
 | `libraries/osc.h` | `oscP5.*` | **real** — UDP socket, `OscP5`, `NetAddress`, `OscMessage` |
 | `libraries/xml.h` | `processing.data.XML` | **real** — self-contained parser: elements, attributes, children, entity unescaping |
-| `libraries/minim.h` | `ddf.minim.*` | **real** — raylib audio backend (`AudioPlayer`, `AudioSample`), FFT with `getBand()`/`specSize()`, `SineWave`, `FadeIn`/`FadeOut` |
+| `libraries/minim.h` | `ddf.minim.*` | **real (Raylib)** — audio backend on Raylib (stubs on Sokol until `sokol_audio` wiring), FFT with `getBand()`/`specSize()`, `SineWave`, `FadeIn`/`FadeOut` |
 | `libraries/video.h` | `processing.video.*` | API + state machine only — `Capture`/`Movie`, `Capture.list()` from `/dev/video*`; no frame decoding yet |
 | `libraries/midi.h` | `themiddlespike.*` | API surface, no-ops |
 | `libraries/geomerative.h` | `geomerative.*` | API surface, no-ops (`RShape`, `RFont`) |
