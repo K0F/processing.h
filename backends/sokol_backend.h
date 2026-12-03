@@ -100,6 +100,7 @@ typedef struct RenderTexture2D {
     sg_view color_att_view;
     sgl_context sgl_ctx;
     sgl_pipeline alpha_pip;
+    sgl_pipeline opaque_pip;
 } RenderTexture2D;
 
 typedef struct GlyphInfo {
@@ -189,6 +190,7 @@ static struct {
     bool in_rt;
     RenderTexture2D active_rt;
     sgl_pipeline default_alpha_pip;
+    sgl_pipeline default_opaque_pip;
 
     int hint_w;
     int hint_h;
@@ -475,7 +477,9 @@ static inline void _sb_flush_active_rt(void) {
     // Re-prepare context for any further draws in the same frame
     sgl_defaults();
     sgl_load_pipeline(_sb.active_rt.alpha_pip);
+    sgl_matrix_mode_projection();
     sgl_ortho(0.0f, (float)_sb.active_rt.texture.width, (float)_sb.active_rt.texture.height, 0.0f, -1.0f, 1.0f);
+    sgl_matrix_mode_modelview();
     float m16[16];
     memcpy(m16, &_sb.mv_stack[_sb.mv_sp], sizeof(m16));
     sgl_load_transpose_matrix(m16);
@@ -522,12 +526,21 @@ static inline RenderTexture2D LoadRenderTexture(int w, int h) {
     sgl_context prev = sgl_get_context();
     sgl_set_context(ctx);
     sgl_pipeline pip = sgl_make_pipeline(&(sg_pipeline_desc){
-        .colors[0].blend = {
-            .enabled = true,
-            .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
-            .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
-            .src_factor_alpha = SG_BLENDFACTOR_ONE,
-            .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+        .colors[0] = {
+            .write_mask = SG_COLORMASK_RGBA,
+            .blend = {
+                .enabled = true,
+                .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
+                .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+                .src_factor_alpha = SG_BLENDFACTOR_ONE,
+                .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+            }
+        }
+    });
+    sgl_pipeline opip = sgl_make_pipeline(&(sg_pipeline_desc){
+        .colors[0] = {
+            .write_mask = SG_COLORMASK_RGBA,
+            .blend = { .enabled = false }
         }
     });
     sgl_set_context(prev);
@@ -536,6 +549,7 @@ static inline RenderTexture2D LoadRenderTexture(int w, int h) {
     rt.color_att_view = att_view;
     rt.sgl_ctx = ctx;
     rt.alpha_pip = pip;
+    rt.opaque_pip = opip;
     rt.texture = (Texture2D){
         .id = img.id,
         .width = w,
@@ -552,6 +566,7 @@ static inline RenderTexture2D LoadRenderTexture(int w, int h) {
 
 static inline void UnloadRenderTexture(RenderTexture2D rt) {
     if (!_sb.gfx_ready || rt.id == 0) return;
+    sgl_destroy_pipeline(rt.opaque_pip);
     sgl_destroy_pipeline(rt.alpha_pip);
     sgl_destroy_context(rt.sgl_ctx);
     sg_destroy_view(rt.color_att_view);
@@ -569,7 +584,10 @@ static inline void BeginTextureMode(RenderTexture2D rt) {
     sgl_set_context(rt.sgl_ctx);
     sgl_defaults();
     sgl_load_pipeline(rt.alpha_pip);
+    sgl_matrix_mode_projection();
     sgl_ortho(0.0f, (float)rt.texture.width, (float)rt.texture.height, 0.0f, -1.0f, 1.0f);
+    sgl_matrix_mode_modelview();
+    sgl_load_identity();
 }
 
 static inline void EndTextureMode(void) {
@@ -593,7 +611,10 @@ static inline void BeginDrawing(void) {
     sgl_set_context(SGL_DEFAULT_CONTEXT);
     sgl_defaults();
     sgl_load_pipeline(_sb.default_alpha_pip);
+    sgl_matrix_mode_projection();
     sgl_ortho(0.0f, (float)sapp_width(), (float)sapp_height(), 0.0f, -1.0f, 1.0f);
+    sgl_matrix_mode_modelview();
+    sgl_load_identity();
 }
 
 static inline void EndDrawing(void) {
@@ -618,7 +639,7 @@ static inline void ClearBackground(Color c) {
     sgl_push_matrix();
     sgl_load_identity();
     sgl_push_pipeline();
-    sgl_load_default_pipeline();
+    sgl_load_pipeline(_sb.in_rt ? _sb.active_rt.opaque_pip : _sb.default_opaque_pip);
     sgl_begin_quads();
     sgl_c4b(c.r, c.g, c.b, c.a);
     sgl_v2f(0.0f, 0.0f);
@@ -1073,6 +1094,11 @@ static inline void DrawTexturePro(Texture2D tex, Rectangle src, Rectangle dst, V
     if (rotation != 0.0f) sgl_rotate(rotation * DEG2RAD, 0.0f, 0.0f, 1.0f);
     sgl_translate(-origin.x, -origin.y, 0.0f);
 
+    bool rt_blit = (tex.is_rt && !_sb.in_rt);
+    if (rt_blit) {
+        sgl_push_pipeline();
+        sgl_load_pipeline(_sb.default_opaque_pip);
+    }
     sgl_enable_texture();
     sgl_texture(tex.sg_tex_view, tex.sg_smp);
     sgl_begin_quads();
@@ -1083,6 +1109,9 @@ static inline void DrawTexturePro(Texture2D tex, Rectangle src, Rectangle dst, V
     sgl_v2f_t2f(0.0f,      dst.height, u0, v1);
     sgl_end();
     sgl_disable_texture();
+    if (rt_blit) {
+        sgl_pop_pipeline();
+    }
     sgl_pop_matrix();
 }
 

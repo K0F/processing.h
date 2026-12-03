@@ -962,7 +962,11 @@ static inline void size3(int w, int h, const char *title) {
 }
 
 static inline void size2(int w, int h) {
+#ifdef PROCESSING_BACKEND_RAYLIB
   size3(w, h, str("Processing Ray %s", _VERSION_) );
+#else
+  size3(w, h, str("Processing Sokol %s", _VERSION_) );
+#endif
 }
 
 
@@ -1187,7 +1191,11 @@ static inline void _pumpEvents(void) {
 
 static inline void beginDraw(void) {
   // a sketch may never call size() (e.g. empty setup): give it a real window
+#ifdef PROCESSING_BACKEND_RAYLIB
   if (_canvas.id == 0) size3(640, 480, "Processing Ray");
+#else
+  if (_canvas.id == 0) size3(640, 480, "Processing Sokol");
+#endif
   width = GetScreenWidth();
   height = GetScreenHeight();
   pmouseX = mouseX;
@@ -4022,12 +4030,21 @@ static void _sb_init_cb(void) {
     .logger.func = slog_func
   });
   _sb.default_alpha_pip = sgl_make_pipeline(&(sg_pipeline_desc){
-    .colors[0].blend = {
-      .enabled = true,
-      .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
-      .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
-      .src_factor_alpha = SG_BLENDFACTOR_ONE,
-      .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+    .colors[0] = {
+      .write_mask = SG_COLORMASK_RGBA,
+      .blend = {
+        .enabled = true,
+        .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA,
+        .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        .src_factor_alpha = SG_BLENDFACTOR_ONE,
+        .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA
+      }
+    }
+  });
+  _sb.default_opaque_pip = sgl_make_pipeline(&(sg_pipeline_desc){
+    .colors[0] = {
+      .write_mask = SG_COLORMASK_RGBA,
+      .blend = { .enabled = false }
     }
   });
   _sb.gfx_ready = true;
@@ -4068,6 +4085,7 @@ static void _sb_cleanup_cb(void) {
   if (_sb.default_font.texture.id != 0) {
     UnloadTexture(_sb.default_font.texture);
   }
+  sgl_destroy_pipeline(_sb.default_opaque_pip);
   sgl_destroy_pipeline(_sb.default_alpha_pip);
   sgl_shutdown();
   sg_shutdown();
