@@ -12,6 +12,7 @@
 #   ./pdecc -o bin sketch.pde     write binary to "bin" instead
 #   ./pdecc -O0 sketch.pde        override default -O2 optimization
 #   ./pdecc -n sketch.pde         build only (do not run)
+#   ./pdecc --web sketch.pde      export WebAssembly demo via pdeweb
 #   ./pdecc --keep sketch.pde     keep the tmp build dir
 #
 # Exit status: 0 on success, non-zero on transpile/compile failure.
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1;;
     --raylib) BACKEND="raylib";;
     --sokol)  BACKEND="sokol";;
+    --web)    shift; exec "$SCRIPT_DIR/pdeweb" "$@";;
     -h|--help)
         sed -n '2,16p' "$0"; exit 0;;
     -*) echo "pdecc: unknown option: $1" >&2; exit 1;;

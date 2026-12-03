@@ -24,6 +24,8 @@ corpus-results.txt
 *.webp
 session-*.md
 
-# build trees (static deps + release)
+# build trees (static deps + release + web exports)
 /build/
 /dist/
+web-export/
+demos/web/*/dist/

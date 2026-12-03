@@ -19,7 +19,11 @@
 #include <sys/stat.h>
 
 #define SOKOL_IMPL
+#ifdef __EMSCRIPTEN__
+#define SOKOL_GLES3
+#else
 #define SOKOL_GLCORE
+#endif
 #define SOKOL_NO_ENTRY
 #include "sokol_gfx.h"
 #define Font _sb_x11_Font
@@ -32,7 +36,11 @@
 #define SOKOL_GL_IMPL
 #include "util/sokol_gl.h"
 
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>
+#else
 #include <GL/gl.h>
+#endif
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_FAILURE_STRINGS
@@ -1043,9 +1051,21 @@ static inline Image LoadImageFromTexture(Texture2D tex) {
     if (!buf) return img;
     sg_gl_image_info info = sg_gl_query_image_info(tex.sg_img);
     GLuint gl_tex = info.tex[info.active_slot];
+#ifdef __EMSCRIPTEN__
+    GLint prev_fbo = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_fbo);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl_tex, 0);
+    glReadPixels(0, 0, tex.width, tex.height, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_fbo);
+    glDeleteFramebuffers(1, &fbo);
+#else
     glBindTexture(GL_TEXTURE_2D, gl_tex);
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf);
     glBindTexture(GL_TEXTURE_2D, 0);
+#endif
     img.data = buf;
     img.width = tex.width;
     img.height = tex.height;
@@ -1314,9 +1334,11 @@ static void _sb_event_cb(const sapp_event *ev) {
             _sb.mouse_wheel += ev->scroll_y;
             break;
         case SAPP_EVENTTYPE_KEY_DOWN:
+#ifndef __EMSCRIPTEN__
             if (ev->key_code == SAPP_KEYCODE_ESCAPE) {
                 sapp_request_quit();
             }
+#endif
             if ((int)ev->key_code >= 0 && (int)ev->key_code < _SB_KEY_MAX && !ev->key_repeat) {
                 _sb.key_down[ev->key_code] = true;
                 _sb.key_pressed[ev->key_code] = true;

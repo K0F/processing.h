@@ -61,8 +61,15 @@
 
 // FreeType is used to load Terminus's EMBEDDED bitmap strikes so the running
 // sketch renders its default font exactly like the pixel-crisp editor font.
+#ifdef __EMSCRIPTEN__
+#ifndef PROCESSING_NO_FREETYPE
+#define PROCESSING_NO_FREETYPE 1
+#endif
+#endif
+#ifndef PROCESSING_NO_FREETYPE
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#endif
 
 // Embedded terminus font for fully self-contained exported binaries (no font
 // file needed on disk). Included only when explicitly requested via
@@ -789,6 +796,10 @@ static inline void _pde_print_vfmt(const char *format, ...) {
  * `path` is tried first; if unreadable, the absolute IDE path is used, then
  * raylib's default font. */
 static inline Font load_pixel_font(const char *path, int px) {
+#ifdef PROCESSING_NO_FREETYPE
+  (void)path; (void)px;
+  return GetFontDefault();
+#else
   Font f = {0};
   unsigned char *data = NULL;
   unsigned long sz = 0;
@@ -919,6 +930,7 @@ static inline Font load_pixel_font(const char *path, int px) {
   f.glyphs = glyphs;
   UnloadImage(atlas);
   return f;
+#endif
 }
 
 static inline void load_default_font(void) {
@@ -4110,6 +4122,14 @@ static inline int _pde_run_sketch(void (*settings_fn)(void),
     .sample_count = 1,
     .window_title = _sb.title,
     .icon.sokol_default = true,
+    .html5 = {
+      .canvas_selector = "#canvas",
+      .canvas_resize = true,
+      .preserve_drawing_buffer = true,
+      .bubble_wheel_events = true,
+      .bubble_key_events = true,
+      .bubble_char_events = true
+    },
     .logger.func  = slog_func
   });
   return 0;
