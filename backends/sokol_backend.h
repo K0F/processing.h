@@ -32,6 +32,14 @@
 #include "sokol_glue.h"
 #include "sokol_log.h"
 #include "sokol_time.h"
+#ifndef PROCESSING_NO_AUDIO
+#if !defined(__EMSCRIPTEN__) && !defined(__APPLE__) && !defined(_WIN32) && !defined(__ANDROID__)
+#ifndef SAUDIO_USE_ALSA
+#define SAUDIO_USE_ALSA 1
+#endif
+#endif
+#include "sokol_audio.h"
+#endif
 
 #define SOKOL_GL_IMPL
 #include "util/sokol_gl.h"
@@ -1286,11 +1294,150 @@ static inline void _sb_clear_frame_inputs(void) {
     _sb.mouse_wheel = 0.0f;
 }
 
-// ---- Audio Stubs (for minim.h until Phase 3 sokol_audio.h) ---------------
+// ---- Audio Synth (sokol_audio.h) -----------------------------------------
 
+#ifndef PROCESSING_NO_AUDIO
+#define _SB_MAX_VOICES 24
+
+typedef struct {
+    int   active;
+    float freq;
+    float phase1;
+    float phase2;
+    float phase3;
+    float amp;
+    float env;
+    float decay1;
+    float decay2;
+    float env2;
+    float attack;
+    float pan_l;
+    float pan_r;
+} _SbVoice;
+
+static bool      _sb_audio_ready = false;
+static float     _sb_sample_rate = 44100.0f;
+static _SbVoice  _sb_voices[_SB_MAX_VOICES];
+static int       _sb_voice_rr = 0;
+
+static void _sb_audio_cb(float *buffer, int num_frames, int num_channels) {
+    float sr = (_sb_sample_rate > 1000.0f) ? _sb_sample_rate : 44100.0f;
+    float dt = 1.0f / sr;
+    float two_pi_dt = 2.0f * PI * dt;
+
+    for (int f = 0; f < num_frames; f++) {
+        float l = 0.0f, r = 0.0f;
+        for (int vi = 0; vi < _SB_MAX_VOICES; vi++) {
+            _SbVoice *v = &_sb_voices[vi];
+            if (!__atomic_load_n(&v->active, __ATOMIC_ACQUIRE)) continue;
+
+            float atk = v->attack;
+            if (atk < 1.0f) {
+                atk += dt / 0.002f;
+                if (atk > 1.0f) atk = 1.0f;
+                v->attack = atk;
+            }
+
+            float s1 = sinf(v->phase1);
+            float s2 = sinf(v->phase2);
+            float s3 = sinf(v->phase3);
+            float sample = v->amp * atk * (v->env * (s1 + 0.10f * s3) + v->env2 * 0.28f * s2);
+
+            l += sample * v->pan_l;
+            r += sample * v->pan_r;
+
+            v->phase1 += two_pi_dt * v->freq;
+            if (v->phase1 > 2.0f * PI) v->phase1 -= 2.0f * PI;
+            v->phase2 += two_pi_dt * v->freq * 2.756f;
+            if (v->phase2 > 2.0f * PI) v->phase2 -= 2.0f * PI;
+            v->phase3 += two_pi_dt * v->freq * 4.0f;
+            if (v->phase3 > 2.0f * PI) v->phase3 -= 2.0f * PI;
+
+            v->env  *= v->decay1;
+            v->env2 *= v->decay2;
+            if (v->env < 0.0002f) {
+                __atomic_store_n(&v->active, 0, __ATOMIC_RELEASE);
+            }
+        }
+        float out_l = tanhf(l * 0.72f);
+        float out_r = tanhf(r * 0.72f);
+        if (num_channels == 1) {
+            buffer[f] = 0.5f * (out_l + out_r);
+        } else {
+            buffer[f * num_channels + 0] = out_l;
+            buffer[f * num_channels + 1] = out_r;
+            for (int c = 2; c < num_channels; c++) buffer[f * num_channels + c] = 0.0f;
+        }
+    }
+}
+
+static inline void InitAudioDevice(void) {
+    if (_sb_audio_ready) return;
+    saudio_setup(&(saudio_desc){
+        .sample_rate = 44100,
+        .num_channels = 2,
+        .buffer_frames = 1024,
+        .stream_cb = _sb_audio_cb,
+        .logger.func = slog_func
+    });
+    _sb_audio_ready = saudio_isvalid();
+    if (_sb_audio_ready && saudio_sample_rate() > 0) {
+        _sb_sample_rate = (float)saudio_sample_rate();
+    }
+}
+
+static inline void CloseAudioDevice(void) {
+    if (!_sb_audio_ready) return;
+    saudio_shutdown();
+    _sb_audio_ready = false;
+    memset(_sb_voices, 0, sizeof(_sb_voices));
+}
+
+static inline bool IsAudioDeviceReady(void) { return _sb_audio_ready; }
+
+static inline void _sb_audio_tone(float freq, float amp, float dur, float pan) {
+    if (!_sb_audio_ready) InitAudioDevice();
+    if (!_sb_audio_ready) return;
+    if (freq < 55.0f) freq = 55.0f;
+    if (freq > 4000.0f) freq = 4000.0f;
+    if (amp < 0.01f) amp = 0.01f;
+    if (amp > 1.0f) amp = 1.0f;
+    if (dur < 0.05f) dur = 0.05f;
+    if (dur > 4.0f) dur = 4.0f;
+    if (pan < -1.0f) pan = -1.0f;
+    if (pan > 1.0f) pan = 1.0f;
+
+    float sr = (_sb_sample_rate > 1000.0f) ? _sb_sample_rate : 44100.0f;
+    int slot = _sb_voice_rr;
+    _sb_voice_rr = (_sb_voice_rr + 1) % _SB_MAX_VOICES;
+
+    _SbVoice *v = &_sb_voices[slot];
+    __atomic_store_n(&v->active, 0, __ATOMIC_RELEASE);
+    v->freq = freq;
+    v->phase1 = 0.0f;
+    v->phase2 = 0.0f;
+    v->phase3 = 0.0f;
+    v->amp = amp;
+    v->env = 1.0f;
+    v->env2 = 1.0f;
+    v->decay1 = expf(-6.9f / (dur * sr));
+    v->decay2 = expf(-16.0f / (dur * sr));
+    v->attack = 0.0f;
+    float pan_angle = (pan + 1.0f) * 0.25f * PI;
+    v->pan_l = cosf(pan_angle);
+    v->pan_r = sinf(pan_angle);
+    __atomic_store_n(&v->active, 1, __ATOMIC_RELEASE);
+}
+#else
 static inline void InitAudioDevice(void) {}
 static inline void CloseAudioDevice(void) {}
 static inline bool IsAudioDeviceReady(void) { return false; }
+static inline void _sb_audio_tone(float freq, float amp, float dur, float pan) {
+    (void)freq; (void)amp; (void)dur; (void)pan;
+}
+#endif
+
+// ---- Minim music/sound stubs ---------------------------------------------
 static inline Music LoadMusicStream(const char *f) { (void)f; return (Music){ 0 }; }
 static inline void UnloadMusicStream(Music m) { (void)m; }
 static inline void PlayMusicStream(Music m) { (void)m; }
@@ -1358,6 +1505,29 @@ static void _sb_event_cb(const sapp_event *ev) {
                     _sb.char_tail = next;
                 }
             }
+            break;
+        case SAPP_EVENTTYPE_TOUCHES_BEGAN:
+            if (ev->num_touches > 0) {
+                _sb.mouse_x = ev->touches[0].pos_x;
+                _sb.mouse_y = ev->touches[0].pos_y;
+                _sb.mouse_down[0] = true;
+                _sb.mouse_pressed[0] = true;
+            }
+            break;
+        case SAPP_EVENTTYPE_TOUCHES_MOVED:
+            if (ev->num_touches > 0) {
+                _sb.mouse_x = ev->touches[0].pos_x;
+                _sb.mouse_y = ev->touches[0].pos_y;
+            }
+            break;
+        case SAPP_EVENTTYPE_TOUCHES_ENDED:
+        case SAPP_EVENTTYPE_TOUCHES_CANCELLED:
+            if (ev->num_touches > 0) {
+                _sb.mouse_x = ev->touches[0].pos_x;
+                _sb.mouse_y = ev->touches[0].pos_y;
+            }
+            _sb.mouse_down[0] = false;
+            _sb.mouse_released[0] = true;
             break;
         default:
             break;

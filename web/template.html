@@ -226,6 +226,12 @@
     fetchLiveJson();
   }
 
+  canvas.addEventListener('pointerdown', function () {
+    canvas.focus();
+    if (window.Module && window.Module._saudio_context && window.Module._saudio_context.state !== 'running') {
+      window.Module._saudio_context.resume().catch(function () {});
+    }
+  });
   canvas.addEventListener('click', function () {
     canvas.focus();
   });

@@ -63,21 +63,33 @@ if [ "$backend" = "sokol" ]; then
       esac
       echo "$LIBS"
     else
-      echo "-I$base $SOKOL_INC $FT_CF"
+      echo "-I$base $SOKOL_INC -DPROCESSING_NO_AUDIO $FT_CF"
     fi
   elif [ -f "$ft_static" ]; then
+    ALSA_INC="-DPROCESSING_NO_AUDIO"
+    ALSA_LIB=""
+    if [ -f /usr/include/alsa/asoundlib.h ] || pkg-config --exists alsa 2>/dev/null; then
+      ALSA_INC=""
+      ALSA_LIB="-lasound"
+    fi
     if [ "$mode" = "--libs" ]; then
-      echo "$ft_static -lGL -lX11 -lXi -lXcursor -lm -lpthread -ldl"
+      echo "$ft_static -lGL -lX11 -lXi -lXcursor $ALSA_LIB -lm -lpthread -ldl"
     else
-      echo "-I$base $SOKOL_INC -I$base/third_party/freetype/include -I$base/build/static/freetype/include"
+      echo "-I$base $SOKOL_INC $ALSA_INC -I$base/third_party/freetype/include -I$base/build/static/freetype/include"
     fi
   else
+    ALSA_INC="-DPROCESSING_NO_AUDIO"
+    ALSA_LIB=""
+    if [ -f /usr/include/alsa/asoundlib.h ] || pkg-config --exists alsa 2>/dev/null; then
+      ALSA_INC=""
+      ALSA_LIB="-lasound"
+    fi
     FT_CF=$(pkg-config --cflags freetype2 2>/dev/null)
     FT_LB=$(pkg-config --libs freetype2 2>/dev/null)
     if [ "$mode" = "--libs" ]; then
-      echo "$FT_LB -lGL -lX11 -lXi -lXcursor -lm -lpthread -ldl"
+      echo "$FT_LB -lGL -lX11 -lXi -lXcursor $ALSA_LIB -lm -lpthread -ldl"
     else
-      echo "-I$base $SOKOL_INC $FT_CF"
+      echo "-I$base $SOKOL_INC $ALSA_INC $FT_CF"
     fi
   fi
   exit 0

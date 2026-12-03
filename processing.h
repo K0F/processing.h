@@ -981,6 +981,18 @@ static inline void size2(int w, int h) {
 #endif
 }
 
+// sonic synthesis helpers (sokol_audio on Sokol/Emscripten) ////////
+static inline void audioInit(void) {
+  InitAudioDevice();
+}
+static inline void audioTone(float freq, float amp, float dur, float pan) {
+#ifdef PROCESSING_BACKEND_SOKOL
+  _sb_audio_tone(freq, amp, dur, pan);
+#else
+  (void)freq; (void)amp; (void)dur; (void)pan;
+#endif
+}
+
 
 // background ////////////////////////////////////////////
 static Color current_background_color = { 200, 200, 200, 255 };
@@ -4094,6 +4106,7 @@ static void _sb_frame_cb(void) {
 
 static void _sb_cleanup_cb(void) {
   destroyProcessing();
+  CloseAudioDevice();
   if (_sb.default_font.texture.id != 0) {
     UnloadTexture(_sb.default_font.texture);
   }
