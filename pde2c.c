@@ -283,7 +283,8 @@ int rewrite_charat(Token *tokens, int num_tokens, Token **out_tokens) {
 // populated; rewrites are gated on the receiver actually being a String.
 static bool is_str_method_name(const char *name) {
   static const char *m[] = { "indexOf","substring","toLowerCase","toUpperCase",
-                             "replace","equals","trim","length","split", NULL };
+                             "replace","equals","trim","length","split",
+                             "concat","equalsIgnoreCase","startsWith","endsWith", NULL };
   for (int i = 0; m[i]; i++) if (strcmp(name, m[i]) == 0) return true;
   return false;
 }
@@ -427,6 +428,10 @@ int rewrite_str_methods(Token *tokens, int num_tokens, Token **out_tokens) {
       snprintf(fnname, MAX_TOKEN_TEXT, "_pde_str_len");
     else if (strcmp(meth, "split") == 0)
       snprintf(fnname, MAX_TOKEN_TEXT, "split");
+    else if (strcmp(meth, "concat") == 0)
+      snprintf(fnname, MAX_TOKEN_TEXT, "_pde_cat");
+    else if (strcmp(meth, "equalsIgnoreCase") == 0)
+      snprintf(fnname, MAX_TOKEN_TEXT, "_pde_str_equals_ci");
     else
       snprintf(fnname, MAX_TOKEN_TEXT, "_pde_str_%s", meth);
 
@@ -3541,6 +3546,13 @@ int main(int argc, char *argv[]) {
     Token *r;
     int n = rewrite_str_methods(tokens, num_tokens, &r);
     free(tokens); tokens = r; num_tokens = n;
+    // Nested String method calls (e.g. line.substring(8, line.length())) are
+    // copied verbatim as arguments by the first pass, so their inner receiver
+    // never gets rewritten. Re-run to a fixpoint (passes are idempotent).
+    for (int pass = 0; pass < 4; pass++) {
+      int m = rewrite_str_methods(tokens, num_tokens, &r);
+      free(tokens); tokens = r; num_tokens = m;
+    }
     n = rewrite_str_assign(tokens, num_tokens, &r);
     free(tokens); tokens = r; num_tokens = n;
     n = rewrite_str_cmp(tokens, num_tokens, &r);

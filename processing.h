@@ -1549,6 +1549,15 @@ static inline bool _pde_str_equals_ci(const char *a, const char *b) {
 }
 // String.trim() method form (reuse the standalone _pde_trim1).
 static inline const char *_pde_str_trim(const char *s) { return _pde_trim1(s); }
+static inline bool _pde_str_startsWith(const char *s, const char *p) {
+  if (!s || !p) return false;
+  return strncmp(s, p, strlen(p)) == 0;
+}
+static inline bool _pde_str_endsWith(const char *s, const char *p) {
+  if (!s || !p) return false;
+  size_t ls = strlen(s), lp = strlen(p);
+  return ls >= lp && strcmp(s + (ls - lp), p) == 0;
+}
 // String comparison target for == / != operators.
 #define _pde_str_eq(A, B) _pde_str_equals((A), (B))
 
